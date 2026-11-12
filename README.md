@@ -23,7 +23,7 @@ You need the `moco` CLI, logged in to a Moco server:
 moco login
 ```
 
-See [Use the Moco CLI](../moco-doc/docs/guides/use-moco-cli.md) for installation and setup.
+See [Use the Moco CLI](../moco-docs/docs/guides/use-moco-cli.md) for installation and setup.
 
 ## Run an example
 
@@ -73,9 +73,9 @@ moco validate moco-examples/basics/08-condition.yaml
 
 ## Learn more
 
-- [Writing workflows](../moco-doc/docs/guides/writing-workflows.md)
-- [WorkflowSpec reference](../moco-doc/docs/reference/workflowspec-reference.md)
-- [Activity catalog](../moco-doc/docs/reference/activity-catalog.md)
-- [State machines](../moco-doc/docs/concepts/state-machines.md) and
-  [rules engine](../moco-doc/docs/concepts/rules-engine.md)
-- [Testing workflows](../moco-doc/docs/guides/testing.md)
+- [Writing workflows](../moco-docs/docs/guides/writing-workflows.md)
+- [WorkflowSpec reference](../moco-docs/docs/reference/workflowspec-reference.md)
+- [Activity catalog](../moco-docs/docs/reference/activity-catalog.md)
+- [State machines](../moco-docs/docs/concepts/state-machines.md) and
+  [rules engine](../moco-docs/docs/concepts/rules-engine.md)
+- [Testing workflows](../moco-docs/docs/guides/testing.md)

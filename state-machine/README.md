@@ -1,7 +1,7 @@
 # state-machine
 
 `state_machine` from the smallest useful machine to durable and human-driven ones. The feature
-set is documented in moco-doc's [State Machines](../../moco-doc/docs/concepts/state-machines.md).
+set is documented in moco-docs's [State Machines](../../moco-docs/docs/concepts/state-machines.md).
 
 ```bash
 moco run 01-simple-state-machine.yaml
