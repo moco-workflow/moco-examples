@@ -1,0 +1,123 @@
+# k8s.exec: run a command in a pod's container and capture stdout, stderr and the
+# exit code. `command` is a list and never goes through a shell; to use one, say so:
+# [sh, -c, "..."]. A non-zero exit is data (exit_code), not a failure.
+#
+#   container          defaults to the pod's default container
+#   stdin              text piped to the command
+#   timeout_sec        budget for the remote command (default 60)
+#   max_output_bytes   cap on each of stdout and stderr
+#
+# exec is arbitrary remote code execution: it is not retried (max_attempts: 1) and
+# should be gated by the `exec` action on internal.k8s_activities. This spec runs
+# commands in one running pod of the Deployment `name` and creates nothing.
+#
+# PRECONDITION - run first (k8s-apply creates the Deployment with no pods):
+#   moco run k8s-apply.yaml      # creates act-k8s-apply-demo with replicas: 0
+#   moco run k8s-scale.yaml      # asks for 1 replica
+#   moco run k8s-wait.yaml       # blocks until it is ready
+#
+# Every k8s.* call takes the same `connection` block: api_server plus credentials by
+# SECRET NAME (token_secret_key, or client cert/key secret keys), and the CA as
+# ca_cert (inline PEM, public) or ca_cert_secret_key. System namespaces
+# (kube-system, ...) are refused unless allow_system_namespaces: true.
+#
+# NEEDS: a reachable cluster and a service-account token with rights to list Pods and
+# exec into them in `namespace`, stored as secrets:
+#   moco secret upload K8S_TOKEN "$(kubectl create token <sa> -n <ns>)"
+#   moco secret upload K8S_CA "$(kubectl config view --raw --minify --flatten \
+#       -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d)"
+#   kubectl create role moco-exec -n <ns> --verb=get,list,create --resource=pods,pods/exec
+#   kubectl create rolebinding moco-exec -n <ns> --role=moco-exec --serviceaccount=<ns>:<sa>
+# The worker must be able to reach api_server. The other k8s-*.yaml specs cover the
+# remaining k8s.* activities.
+#
+#   moco run k8s-exec.yaml -i '{"api_server": "https://127.0.0.1:32771", "name": "act-k8s-apply-demo"}'
+
+header:
+  schema_version: 2.0.0
+  workflow_name: act-k8s-exec
+  tags: [act-demo, k8s, requires-k8s-cluster]
+
+input:
+  api_server: https://127.0.0.1:32771
+  token_secret_key: K8S_TOKEN
+  ca_cert_secret_key: K8S_CA
+  insecure_skip_tls_verify: false
+  namespace: default
+  # the Deployment k8s-apply.yaml creates by default; its pods carry app=<name>
+  name: act-k8s-apply-demo
+
+output: '{{ report }}'
+
+main:
+  tasks:
+    - task_name: prepare
+      set:
+        - conn:
+            api_server: '{{ api_server }}'
+            token_secret_key: '{{ token_secret_key }}'
+            ca_cert_secret_key: '{{ ca_cert_secret_key }}'
+            insecure_skip_tls_verify: '{{ insecure_skip_tls_verify }}'
+            namespace: '{{ namespace }}'
+
+    # exec needs a pod name, and a Deployment's pod names are generated: find one by label
+    - task_name: find-pod
+      activity:
+        type: k8s.list
+        input:
+          connection: '{{ conn }}'
+          kind: Pod
+          label_selector: 'app={{ name }}'
+          field_selector: status.phase=Running
+          limit: 1
+      output:
+        set:
+          - pod_name#: '{{ _["items"][0]["metadata"]["name"] }}'
+
+    - task_name: exec
+      activity:
+        type: k8s.exec
+        input:
+          connection: '{{ conn }}'
+          pod_name: '{{ pod_name }}'
+          container: main
+          command: [sh, -c, 'hostname; date -u']
+          timeout_sec: 30
+      output:
+        set:
+          - exec_output#: '{{ _["stdout"].strip().splitlines() }}'
+
+    # stdin is piped to the command
+    - task_name: exec-with-stdin
+      activity:
+        type: k8s.exec
+        input:
+          connection: '{{ conn }}'
+          pod_name: '{{ pod_name }}'
+          command: [wc, -l]
+          stdin: "one\ntwo\nthree\n"
+      output:
+        set:
+          - line_count#: '{{ _["stdout"].strip() }}'
+
+    # a failing command does not fail the activity: check exit_code
+    - task_name: exec-non-zero
+      activity:
+        type: k8s.exec
+        input:
+          connection: '{{ conn }}'
+          pod_name: '{{ pod_name }}'
+          command: [sh, -c, 'echo "no such file" >&2; exit 3']
+      output:
+        set:
+          - failed_exec#: '{{ {"exit_code": _["exit_code"], "stderr": _["stderr"].strip()} }}'
+
+    - task_name: build-report
+      set:
+        - report:
+            deployment: '{{ name }}'
+            namespace: '{{ namespace }}'
+            pod: '{{ pod_name }}'
+            exec_output: '{{ exec_output }}'
+            line_count: '{{ line_count }}'
+            failed_exec: '{{ failed_exec }}'

@@ -1,0 +1,115 @@
+# `opencode_agent.query`: run a whole opencode (v2) coding-agent loop inside ONE
+# activity, on any model provider opencode supports.
+#
+#   prompt, system_prompt
+#   provider, model     e.g. anthropic / claude-sonnet-5-5, openai / ..., ollama / qwen3:0.6b
+#   apikey_secret_key   secret holding the provider API key (omit for a local ollama)
+#   base_url            optional provider endpoint override (proxy, remote ollama + /v1)
+#   capabilities        what the agent may use -- it starts with NOTHING:
+#     builtin_tools     opencode actions: read, glob, grep, webfetch, websearch;
+#                       edit and shell need elevated privilege; subagent,
+#                       question, external_directory can never be granted
+#     mcp_servers / mcp_tools   remote MCP servers + '<server>_<tool>' names
+#     skills            skills from the worker's catalog, by name
+#   max_turns, max_tool_calls, timeout_sec   hard limits; hitting one returns a
+#                       partial result with is_error + terminal_reason
+#   relay_topic / relay_granularity   stream progress into the workflow
+#   env                 extra env for the agent's shell commands; OPENCODE_*,
+#                       *_API_KEY, PATH, ... are refused
+#
+# Output: {result, is_error, terminal_reason, num_turns, total_cost_usd, usage,
+#          tool_calls, denied_tools, timed_out, ...}.
+#
+# Two runs: a text-only agent (the safest grant), then one allowed exactly one
+# tool, webfetch, and asked about a page it can only read by fetching it.
+#
+# NEEDS: the OPENCODE AGENT worker (opencode-agent-worker) polling the
+# `opencode_agent` task queue -- opencode_agent.* is routed there; the base
+# worker / --in-memory runtime do not host it, and with no such worker the run
+# just waits. Plus a provider key in a secret (default MY_ANTHROPIC_APIKEY) and
+# outbound HTTPS from that worker to the provider. For a keyless local run:
+#
+#   moco run opencode-agent-query.yaml \
+#     -i '{"provider": "ollama", "model": "qwen3:0.6b", "apikey_secret_key": null}'
+#
+#   moco run opencode-agent-query.yaml
+
+header:
+  schema_version: 2.0.0
+  workflow_name: act-opencode-agent-query
+  tags: [act-demo, llm, agent, requires-opencode-agent-worker, requires-llm-token]
+
+input:
+  provider: anthropic
+  model: claude-haiku-4-5
+  apikey_secret_key: MY_ANTHROPIC_APIKEY
+  topic: durable workflow engines
+  url: https://example.com
+
+output: '{{ report }}'
+
+main:
+  tasks:
+    # --- 1. text only: no tools at all ------------------------------------------
+    - task_name: text-only
+      activity:
+        type: opencode_agent.query
+        input:
+          provider: '{{ provider }}'
+          model: '{{ model }}'
+          apikey_secret_key: '{{ apikey_secret_key }}'
+          prompt: 'In at most two sentences, what problem do {{ topic }} solve?'
+          max_turns: 2
+          timeout_sec: 240
+        options:
+          retry_policy:
+            timeout_sec: 300
+            max_attempts: 1
+      output:
+        set:
+          - text_answer#: '{{ _["result"] }}'
+          - text_failed: '{{ _["is_error"] }}'
+          - text_reason: '{{ _.get("terminal_reason") or _.get("error") }}'
+
+    # An agent-side failure (API error, limit hit, timeout) is returned as data with
+    # is_error: true -- the activity itself succeeds. Check it.
+    - task_name: check-text-only
+      raise:
+        if: '{{ text_failed }}'
+        type: terminate
+        message: 'agent failed ({{ text_reason }}): {{ text_answer }}'
+
+    # --- 2. one built-in tool: webfetch ---------------------------------------
+    - task_name: with-webfetch
+      activity:
+        type: opencode_agent.query
+        input:
+          provider: '{{ provider }}'
+          model: '{{ model }}'
+          apikey_secret_key: '{{ apikey_secret_key }}'
+          prompt: >-
+            Fetch {{ url }} and tell me the page title and, in one sentence, what the page says. Do not guess.
+          capabilities:
+            builtin_tools: [webfetch]
+          max_turns: 4
+          max_tool_calls: 2
+          timeout_sec: 240
+        options:
+          retry_policy:
+            timeout_sec: 300
+            max_attempts: 1
+      output:
+        set:
+          - tool_answer#: '{{ _["result"] }}'
+          - tools_used#: '{{ [c.get("name") for c in _.get("tool_calls", [])] }}'
+          - denied#: '{{ _.get("denied_tools", []) }}'
+          - tool_cost_usd: '{{ _.get("total_cost_usd") }}'
+
+    - task_name: build-report
+      set:
+        - report:
+            text_answer: '{{ text_answer }}'
+            tool_answer: '{{ tool_answer }}'
+            tools_used: '{{ tools_used }}'
+            denied_tools: '{{ denied }}'
+            cost_usd: '{{ tool_cost_usd or 0 }}'

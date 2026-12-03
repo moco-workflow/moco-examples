@@ -1,0 +1,80 @@
+# k8s.get: fetch one object by kind and name. Read-only, nothing is created.
+#
+#   kind / api_version   what to get (api_version defaults to v1; Deployment needs apps/v1)
+#   name                 the object's name, looked up in `namespace` for namespaced kinds
+#   not_found_ok         a missing object returns found: false and resource: null instead of
+#                        failing the call - the form to use when the question is "does this exist?"
+#
+# The whole object lands in workflow history, so project only what you need in `output`.
+#
+# Every k8s.* call takes the same `connection` block: api_server plus credentials by
+# SECRET NAME (token_secret_key, or client cert/key secret keys), and the CA as
+# ca_cert (inline PEM, public) or ca_cert_secret_key. System namespaces
+# (kube-system, ...) are refused unless allow_system_namespaces: true.
+#
+# NEEDS: a reachable cluster and a service-account token with rights to get `kind`
+# in `namespace`, stored as secrets:
+#   moco secret upload K8S_TOKEN "$(kubectl create token <sa> -n <ns>)"
+#   moco secret upload K8S_CA "$(kubectl config view --raw --minify --flatten \
+#       -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d)"
+# A fresh service account can read nothing; without a grant the call fails with 403:
+#   kubectl create role moco-read -n <ns> --verb=get --resource=deployments.apps
+#   kubectl create rolebinding moco-read -n <ns> --role=moco-read --serviceaccount=<ns>:<sa>
+# The worker must be able to reach api_server. The other k8s-*.yaml specs cover the
+# remaining k8s.* activities.
+#
+#   moco run k8s-get.yaml -i '{"api_server": "https://127.0.0.1:32771", "name": "moco-server"}'
+#   moco run k8s-get.yaml -i '{"api_version": "v1", "kind": "Service", "name": "kubernetes"}'
+
+header:
+  schema_version: 2.0.0
+  workflow_name: act-k8s-get
+  tags: [act-demo, k8s, requires-k8s-cluster]
+
+input:
+  api_server: https://127.0.0.1:32771
+  token_secret_key: K8S_TOKEN
+  ca_cert_secret_key: K8S_CA
+  insecure_skip_tls_verify: false
+  namespace: default
+  api_version: apps/v1
+  kind: Deployment
+  name: moco-nginx
+  not_found_ok: false
+
+output: '{{ report }}'
+
+main:
+  tasks:
+    # built in a `set` so the boolean input can be an expression (the activity schema
+    # wants a literal boolean inside an inline connection object)
+    - task_name: prepare
+      set:
+        - conn:
+            api_server: '{{ api_server }}'
+            token_secret_key: '{{ token_secret_key }}'
+            ca_cert_secret_key: '{{ ca_cert_secret_key }}'
+            insecure_skip_tls_verify: '{{ insecure_skip_tls_verify }}'
+            namespace: '{{ namespace }}'
+
+    - task_name: get
+      activity:
+        type: k8s.get
+        input:
+          connection: '{{ conn }}'
+          api_version: '{{ api_version }}'
+          kind: '{{ kind }}'
+          name: '{{ name }}'
+          not_found_ok: '{{ not_found_ok }}'
+      output:
+        set:
+          # `metadata` and `status` exist on every kind; `spec` does not (ConfigMap, Secret, ...)
+          - report#:
+              found: '{{ _["found"] }}'
+              kind: '{{ kind }}'
+              name: '{{ name }}'
+              namespace: '{{ _["resource"]["metadata"].get("namespace") if _["found"] else namespace }}'
+              uid: '{{ _["resource"]["metadata"]["uid"] if _["found"] else None }}'
+              created: '{{ _["resource"]["metadata"].get("creationTimestamp") if _["found"] else None }}'
+              labels: '{{ _["resource"]["metadata"].get("labels") if _["found"] else None }}'
+              status: '{{ _["resource"].get("status") if _["found"] else None }}'

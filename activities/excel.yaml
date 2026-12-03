@@ -1,0 +1,190 @@
+# All six `excel.*` activities: build a workbook, edit it, then read it back.
+#
+#   excel.create   a new xlsx from records: styled header, frozen pane, Excel table
+#   excel.edit     an ordered list of ops applied to one copy and saved once:
+#                  formulas, number formats, a summary sheet, conditional formatting,
+#                  a chart, a named range
+#   excel.read     records from a sheet or a named range; `values: evaluated` computes
+#                  the formulas on the worker (a file written by moco has no cached
+#                  results until Excel opens it)
+#   excel.find     cells by regex
+#   excel.inspect  sheets, tables, charts, named ranges
+#   excel.convert  one sheet to CSV
+#
+# Workbooks are files under MOCO_EXCEL_FILE_DIR on the worker. It defaults to
+# MOCO_GDRIVE_FILE_DIR, so a gdrive.download with output_format: file can hand a
+# workbook straight to these activities. `source: {format: base64, data: ...}`
+# carries one inline instead.
+#
+# NEEDS: nothing beyond a writable MOCO_EXCEL_FILE_DIR (default /tmp/moco/gdrive).
+#
+#   moco run excel.yaml --in-memory
+
+header:
+  schema_version: 2.0.0
+  workflow_name: act-excel
+  tags: [act-demo, excel]
+
+input:
+  dir: act-excel
+  sales:
+    - {region: East, q1: 120, q2: 135}
+    - {region: West, q1: 95, q2: 80}
+    - {region: North, q1: 150, q2: 160}
+    - {region: South, q1: 70, q2: 110}
+
+output: '{{ report }}'
+
+main:
+  tasks:
+    # `sheets` and `ops` are built here because a `{{ }}` expression can stand for a whole
+    # activity input field, but not for a non-string field nested inside one (records, cells,
+    # rows). Strings nested anywhere, such as the ranges below, can still use expressions.
+    - task_name: prepare
+      set:
+        - book: '{{ dir }}/sales.xlsx'
+        - source:
+            file_path: '{{ book }}'
+        - last_row: '{{ len(sales) + 1 }}'
+        - sheets:
+            - name: Sales
+              records: '{{ sales }}'
+              freeze_header: true
+              table_name: SalesTable
+        - ops:
+            # a total column next to the table
+            - op: set_cells
+              sheet: Sales
+              cells: '{{ {"D1": "total", **{f"D{r}": f"=B{r}+C{r}" for r in range(2, last_row + 1)}} }}'
+            - op: style_range
+              sheet: Sales
+              range: 'B2:D{{ last_row }}'
+              number_format: '#,##0'
+            - op: style_range
+              sheet: Sales
+              range: D1
+              font: {bold: true}
+            - op: add_conditional_format
+              sheet: Sales
+              range: 'D2:D{{ last_row }}'
+              rule: data_bar
+            - op: define_name
+              sheet: Sales
+              name: Totals
+              range: 'D2:D{{ last_row }}'
+            # a summary sheet with a chart of the quarterly figures
+            - op: add_sheet
+              name: Summary
+            - op: set_cells
+              sheet: Summary
+              cells:
+                A1: Grand total
+                B1: '=SUM(Totals)'
+                A2: Best region
+                B2: '=INDEX(Sales!A2:A{{ last_row }},MATCH(MAX(Totals),Totals,0))'
+            - op: set_column_width
+              sheet: Summary
+              columns: {A: auto}
+            - op: add_chart
+              sheet: Summary
+              data_sheet: Sales
+              type: column
+              data_range: 'B1:C{{ last_row }}'
+              categories_range: 'A2:A{{ last_row }}'
+              title: Q1 vs Q2
+              y_axis_title: units
+              anchor: D2
+
+    - task_name: create
+      activity:
+        type: excel.create
+        input:
+          sheets: '{{ sheets }}'
+          output:
+            file_path: '{{ book }}'
+      output:
+        set:
+          - created#: '{{ _["output"] }}'
+
+    - task_name: edit
+      activity:
+        type: excel.edit
+        input:
+          source: '{{ source }}'
+          ops: '{{ ops }}'
+      output:
+        set:
+          - edit_results#: '{{ _["results"] }}'
+          - edit_warnings: '{{ _["warnings"] }}'
+
+    - task_name: read-sales
+      activity:
+        type: excel.read
+        input:
+          source: '{{ source }}'
+          sheet: Sales
+          values: evaluated
+      output:
+        set:
+          - rows#: '{{ _["data"] }}'
+
+    - task_name: read-summary
+      activity:
+        type: excel.read
+        input:
+          source: '{{ source }}'
+          sheet: Summary
+          header_row: 0
+          shape: rows
+          values: evaluated
+      output:
+        set:
+          - summary#: '{{ {row[0]: row[1] for row in _["data"]} }}'
+
+    - task_name: find
+      activity:
+        type: excel.find
+        input:
+          source: '{{ source }}'
+          query: '^(North|South)$'
+          match: regex
+          sheets: [Sales]
+      output:
+        set:
+          - found#: '{{ [m["cell"] for m in _["matches"]] }}'
+
+    - task_name: inspect
+      activity:
+        type: excel.inspect
+        input:
+          source: '{{ source }}'
+      output:
+        set:
+          - sheets#: '{{ [{"name": s["name"], "range": s["dimensions"], "tables": [t["name"] for t in s["tables"]], "charts": s["charts"]} for s in _["sheets"]] }}'
+          - names: '{{ _["defined_names"] }}'
+
+    - task_name: to-csv
+      activity:
+        type: excel.convert
+        input:
+          source: '{{ source }}'
+          to: csv
+          sheet: Sales
+          values: evaluated
+          output:
+            file_path: '{{ dir }}/sales.csv'
+      output:
+        set:
+          - csv_file: '{{ _["output"]["data"] }}'
+
+    - task_name: build-report
+      set:
+        - report:
+            workbook: '{{ book }}'
+            totals: '{{ {r["region"]: r["total"] for r in rows} }}'
+            summary: '{{ summary }}'
+            found: '{{ found }}'
+            sheets: '{{ sheets }}'
+            defined_names: '{{ names }}'
+            csv: '{{ csv_file }}'
+            warnings: '{{ edit_warnings }}'

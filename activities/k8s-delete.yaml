@@ -1,0 +1,82 @@
+# k8s.delete: delete one object by name, or a set by label_selector.
+#
+#   name / label_selector   exactly one; a selector delete also needs
+#                           allow_bulk_delete: true, and an empty selector is refused
+#   propagation_policy      Background (default), Foreground or Orphan
+#   grace_period_seconds    0 forces immediate deletion
+#   not_found_ok            default TRUE here (unlike k8s.get), so a cleanup is safe to re-run
+#   allow_cluster_scoped    required for Namespaces, CRDs, ...
+#
+# It is not retried (default max_attempts: 1). This spec deletes the one Deployment
+# named `name` - by default the one k8s-apply.yaml creates - and creates nothing.
+# Re-running it once the Deployment is gone succeeds with deleted: false, not_found: true.
+#
+# PRECONDITION - run first:
+#   moco run k8s-apply.yaml      # creates act-k8s-apply-demo
+# AFTERWARDS (optional):
+#   moco run k8s-wait.yaml -i '{"deleted": true}'   # block until it is really gone
+#
+# Every k8s.* call takes the same `connection` block: api_server plus credentials by
+# SECRET NAME (token_secret_key, or client cert/key secret keys), and the CA as
+# ca_cert (inline PEM, public) or ca_cert_secret_key. System namespaces
+# (kube-system, ...) are refused unless allow_system_namespaces: true.
+#
+# NEEDS: a reachable cluster and a service-account token with rights to delete Deployments
+# in `namespace`, stored as secrets:
+#   moco secret upload K8S_TOKEN "$(kubectl create token <sa> -n <ns>)"
+#   moco secret upload K8S_CA "$(kubectl config view --raw --minify --flatten \
+#       -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d)"
+#   kubectl create role moco-delete -n <ns> --verb=delete --resource=deployments.apps
+#   kubectl create rolebinding moco-delete -n <ns> --role=moco-delete --serviceaccount=<ns>:<sa>
+# The worker must be able to reach api_server. The other k8s-*.yaml specs cover the
+# remaining k8s.* activities.
+#
+#   moco run k8s-apply.yaml      # creates act-k8s-apply-demo
+#   moco run k8s-delete.yaml     # deletes it
+#   moco run k8s-delete.yaml -i '{"api_server": "https://127.0.0.1:32771", "name": "act-k8s-apply-demo"}'
+
+header:
+  schema_version: 2.0.0
+  workflow_name: act-k8s-delete
+  tags: [act-demo, k8s, requires-k8s-cluster]
+
+input:
+  api_server: https://127.0.0.1:32771
+  token_secret_key: K8S_TOKEN
+  ca_cert_secret_key: K8S_CA
+  insecure_skip_tls_verify: false
+  namespace: default
+  # the Deployment k8s-apply.yaml creates by default
+  name: act-k8s-apply-demo
+
+output: '{{ report }}'
+
+main:
+  tasks:
+    - task_name: prepare
+      set:
+        - conn:
+            api_server: '{{ api_server }}'
+            token_secret_key: '{{ token_secret_key }}'
+            ca_cert_secret_key: '{{ ca_cert_secret_key }}'
+            insecure_skip_tls_verify: '{{ insecure_skip_tls_verify }}'
+            namespace: '{{ namespace }}'
+
+    # by name, waiting for dependents (ReplicaSets, Pods) to go first (Foreground)
+    - task_name: delete-by-name
+      activity:
+        type: k8s.delete
+        input:
+          connection: '{{ conn }}'
+          api_version: apps/v1
+          kind: Deployment
+          name: '{{ name }}'
+          propagation_policy: Foreground
+      output:
+        set:
+          - report#:
+              deployment: '{{ name }}'
+              namespace: '{{ namespace }}'
+              deleted: '{{ _["deleted"] }}'
+              not_found: '{{ _["not_found"] }}'
+              names: '{{ _["names"] }}'

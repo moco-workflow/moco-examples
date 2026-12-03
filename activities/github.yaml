@@ -1,0 +1,177 @@
+# A read-only tour of the `github.*` activities, against any repository the token can read.
+#
+#   github.get_repo           default branch, visibility, counts
+#   github.get_file           the README as text, and the repository root as a listing
+#   github.list_issues        open issues (pull requests filtered out), first page
+#   github.list_pulls         open pull requests, first page
+#   github.search             open pull requests through the search API
+#   github.get_workflow_runs  latest GitHub Actions runs (empty when the repo has none)
+#   github.rest               an endpoint with no typed activity: the tags, paginated
+#   github.graphql            the same repository through GraphQL
+#
+# The write activities (put_file, create_branch, create_issue, update_issue, add_comment,
+# create_pull, merge_pull, dispatch_workflow) take the same `connection`; see the reference doc.
+#
+# `connection` is built once by the first task and passed to every activity. The token lives in
+# a stored secret (the bare token, or {"token": ...}), never in the spec. For GitHub Enterprise
+# set base_url to 'https://HOST/api/v3'.
+#
+# NEEDS: network to GitHub and a secret holding a token (default `GITHUB_TOKEN`).
+#
+#   moco run github.yaml --in-memory -i '{"owner": "octocat", "repo": "Hello-World"}'
+
+header:
+  schema_version: 2.0.0
+  workflow_name: act-github
+  tags: [act-demo, github]
+
+input:
+  owner: octocat
+  repo: Hello-World
+  secret_key: GITHUB_TOKEN
+  base_url: https://api.github.com
+
+output: '{{ report }}'
+
+main:
+  tasks:
+    # Built from input_data, so it is a task rather than `context:` (evaluated before input).
+    - task_name: connect
+      set:
+        - connection:
+            token_secret_key: '{{ secret_key }}'
+            base_url: '{{ base_url }}'
+        - readme_head: null
+
+    - task_name: get-repo
+      activity:
+        type: github.get_repo
+        input:
+          connection: '{{ connection }}'
+          owner: '{{ owner }}'
+          repo: '{{ repo }}'
+      output:
+        set:
+          - default_branch#: '{{ _["default_branch"] }}'
+          - full_name: '{{ _["full_name"] }}'
+
+    - task_name: list-root
+      activity:
+        type: github.get_file
+        input:
+          connection: '{{ connection }}'
+          owner: '{{ owner }}'
+          repo: '{{ repo }}'
+          path: /
+          ref: '{{ default_branch }}'
+      output:
+        set:
+          - root_entries#: '{{ [e["path"] for e in _["entries"]] }}'
+          - readme_paths: '{{ [e["path"] for e in _["entries"] if e["name"].lower().startswith("readme")] }}'
+
+    # The README's name varies (README, README.md, ...), so pick it from the listing.
+    - task_name: get-readme
+      skip_if: '{{ not readme_paths }}'
+      activity:
+        type: github.get_file
+        input:
+          connection: '{{ connection }}'
+          owner: '{{ owner }}'
+          repo: '{{ repo }}'
+          path: '{{ readme_paths[0] }}'
+      output:
+        set:
+          - readme_head: '{{ _["content"][:200] }}'
+
+    - task_name: list-issues
+      activity:
+        type: github.list_issues
+        input:
+          connection: '{{ connection }}'
+          owner: '{{ owner }}'
+          repo: '{{ repo }}'
+          state: open
+          per_page: 5
+      output:
+        set:
+          - issues: '{{ [{"number": i["number"], "title": i["title"]} for i in _["items"]] }}'
+
+    - task_name: list-pulls
+      activity:
+        type: github.list_pulls
+        input:
+          connection: '{{ connection }}'
+          owner: '{{ owner }}'
+          repo: '{{ repo }}'
+          per_page: 5
+      output:
+        set:
+          - pulls: '{{ [{"number": p["number"], "head": p["head_ref"]} for p in _["items"]] }}'
+
+    - task_name: search-pulls
+      activity:
+        type: github.search
+        input:
+          connection: '{{ connection }}'
+          kind: issues
+          q: 'repo:{{ full_name }} is:pr is:open'
+          per_page: 5
+      output:
+        set:
+          - open_pr_count: '{{ _["total_count"] }}'
+
+    - task_name: workflow-runs
+      activity:
+        type: github.get_workflow_runs
+        input:
+          connection: '{{ connection }}'
+          owner: '{{ owner }}'
+          repo: '{{ repo }}'
+          per_page: 3
+      output:
+        set:
+          - runs: '{{ [{"id": r["id"], "status": r["status"], "conclusion": r["conclusion"]} for r in _["runs"]] }}'
+
+    - task_name: tags
+      activity:
+        type: github.rest
+        input:
+          connection: '{{ connection }}'
+          path: '/repos/{{ owner }}/{{ repo }}/tags'
+          query:
+            per_page: 100
+          paginate: true
+          max_pages: 3
+      output:
+        set:
+          - tags: '{{ [t["name"] for t in _["data"]] }}'
+
+    - task_name: graphql
+      activity:
+        type: github.graphql
+        input:
+          connection: '{{ connection }}'
+          query: |
+            query($owner: String!, $name: String!) {
+              repository(owner: $owner, name: $name) { stargazerCount isArchived }
+            }
+          variables:
+            owner: '{{ owner }}'
+            name: '{{ repo }}'
+      output:
+        set:
+          - gql_repo: '{{ _["data"]["repository"] }}'
+
+    - task_name: build-report
+      set:
+        - report:
+            full_name: '{{ full_name }}'
+            default_branch: '{{ default_branch }}'
+            root_entries: '{{ root_entries }}'
+            readme_head: '{{ readme_head }}'
+            issues: '{{ issues }}'
+            pulls: '{{ pulls }}'
+            open_pr_count: '{{ open_pr_count }}'
+            runs: '{{ runs }}'
+            tags: '{{ tags }}'
+            gql_repo: '{{ gql_repo }}'

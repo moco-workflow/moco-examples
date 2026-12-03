@@ -1,0 +1,132 @@
+# k8s.list: list the objects of one kind. Read-only, nothing is created.
+#
+#   kind / api_version   what to list (api_version defaults to v1)
+#   label_selector       e.g. "app=api,tier!=canary"
+#   field_selector       e.g. "status.phase=Running"
+#   all_namespaces       list cluster-wide instead of in `namespace`
+#   limit + continue_token   paging; the output's continue_token is null on the last page
+#
+# Every listed item lands in workflow history, so keep `limit` small, narrow with
+# selectors, and project only what you need in `output`.
+#
+# Every k8s.* call takes the same `connection` block: api_server plus credentials by
+# SECRET NAME (token_secret_key, or client cert/key secret keys), and the CA as
+# ca_cert (inline PEM, public) or ca_cert_secret_key. System namespaces
+# (kube-system, ...) are refused unless allow_system_namespaces: true.
+#
+# NEEDS: a reachable cluster and a service-account token with rights to list Deployments and Pods
+# in `namespace`, stored as secrets:
+#   moco secret upload K8S_TOKEN "$(kubectl create token moco -n default)"
+#   moco secret upload K8S_CA "$(cat $(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority}'))"
+# A fresh service account can list nothing; without a grant every call fails with 403:
+#   kubectl create role moco-read -n default --verb=get,list,watch --resource=pods,deployments.apps
+#   kubectl create rolebinding moco-read -n default --role=moco-read --serviceaccount=default:moco
+# all_namespaces: true needs the same rules as a ClusterRole + ClusterRoleBinding.
+# The worker must be able to reach api_server. The other k8s-*.yaml specs cover the
+# remaining k8s.* activities.
+#
+#   moco run k8s-list.yaml -i '{"api_server": "https://127.0.0.1:6443", "namespace": "moco-demo"}'
+
+header:
+  schema_version: 2.0.0
+  workflow_name: act-k8s-list
+  tags: [act-demo, k8s, requires-k8s-cluster]
+
+input:
+  api_server: https://127.0.0.1:32771
+  token_secret_key: K8S_TOKEN
+  ca_cert_secret_key: K8S_CA
+  insecure_skip_tls_verify: false
+  namespace: default
+  # cluster-wide listing needs cluster-scope list rights, so it is opt-in
+  all_namespaces: false
+
+output: '{{ report }}'
+
+main:
+  tasks:
+    - task_name: prepare
+      set:
+        - conn:
+            api_server: '{{ api_server }}'
+            token_secret_key: '{{ token_secret_key }}'
+            ca_cert_secret_key: '{{ ca_cert_secret_key }}'
+            insecure_skip_tls_verify: '{{ insecure_skip_tls_verify }}'
+            namespace: '{{ namespace }}'
+
+    # a page of Deployments, then the next page if there is one
+    - task_name: list-deployments
+      activity:
+        type: k8s.list
+        input:
+          connection: '{{ conn }}'
+          api_version: apps/v1
+          kind: Deployment
+          limit: 5
+      output:
+        set:
+          - deployments#: '{{ [i["metadata"]["name"] for i in _["items"]] }}'
+          - next_page: '{{ _["continue_token"] }}'
+
+    - task_name: list-deployments-page-2
+      skip_if: '{{ not next_page }}'
+      activity:
+        type: k8s.list
+        input:
+          connection: '{{ conn }}'
+          api_version: apps/v1
+          kind: Deployment
+          limit: 5
+          continue_token: '{{ next_page }}'
+      output:
+        set:
+          - deployments#: '{{ deployments + [i["metadata"]["name"] for i in _["items"]] }}'
+
+    # Pods by field selector: only the running ones (api_version v1 is the default)
+    - task_name: list-running-pods
+      activity:
+        type: k8s.list
+        input:
+          connection: '{{ conn }}'
+          kind: Pod
+          field_selector: status.phase=Running
+          limit: 20
+      output:
+        set:
+          - running_pods#: '{{ [i["metadata"]["name"] for i in _["items"]] }}'
+
+    # Pods by label selector: anything that carries an `app` label
+    - task_name: list-labelled-pods
+      activity:
+        type: k8s.list
+        input:
+          connection: '{{ conn }}'
+          kind: Pod
+          label_selector: app
+          limit: 20
+      output:
+        set:
+          - labelled_pods#: '{{ {i["metadata"]["name"]: i["metadata"]["labels"]["app"] for i in _["items"]} }}'
+
+    - task_name: list-all-namespaces
+      skip_if: '{{ not all_namespaces }}'
+      activity:
+        type: k8s.list
+        input:
+          connection: '{{ conn }}'
+          api_version: apps/v1
+          kind: Deployment
+          all_namespaces: true
+          limit: 20
+      output:
+        set:
+          - cluster_deployments#: '{{ [i["metadata"]["namespace"] + "/" + i["metadata"]["name"] for i in _["items"]] }}'
+
+    - task_name: build-report
+      set:
+        - report:
+            namespace: '{{ namespace }}'
+            deployments: '{{ deployments }}'
+            running_pods: '{{ running_pods }}'
+            labelled_pods: '{{ labelled_pods }}'
+            cluster_deployments: '{{ cluster_deployments if all_namespaces else None }}'

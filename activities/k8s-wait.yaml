@@ -1,0 +1,138 @@
+# k8s.wait: poll one object until a condition holds. Exactly one of:
+#
+#   condition (+ condition_status, default "True")   a status.conditions[].type
+#   jsonpath + value     a dotted path such as status.readyReplicas, compared as a string
+#   deleted: true        satisfied once the object is gone
+#
+# The wait budget is the activity's options.retry_policy.timeout_sec (default 600).
+# fail_on_conditions ends the wait early when a condition means it can never
+# succeed. raise_on_timeout: false returns met: false instead of failing, so the
+# workflow can branch on it.
+#
+# This spec waits on the Deployment `name` and creates nothing. By default it waits
+# for Available and then for `replicas` ready pods; with deleted: true it instead
+# waits for the Deployment to be gone.
+#
+# PRECONDITION - run first:
+#   moco run k8s-apply.yaml      # creates act-k8s-apply-demo with replicas: 0
+#   moco run k8s-scale.yaml      # asks for 1 replica (match `replicas` here)
+#   then: moco run k8s-wait.yaml
+# For the deleted form:
+#   moco run k8s-delete.yaml
+#   then: moco run k8s-wait.yaml -i '{"deleted": true}'
+#
+# Every k8s.* call takes the same `connection` block: api_server plus credentials by
+# SECRET NAME (token_secret_key, or client cert/key secret keys), and the CA as
+# ca_cert (inline PEM, public) or ca_cert_secret_key. System namespaces
+# (kube-system, ...) are refused unless allow_system_namespaces: true.
+#
+# NEEDS: a reachable cluster and a service-account token with rights to get Deployments
+# in `namespace`, stored as secrets:
+#   moco secret upload K8S_TOKEN "$(kubectl create token <sa> -n <ns>)"
+#   moco secret upload K8S_CA "$(kubectl config view --raw --minify --flatten \
+#       -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d)"
+#   kubectl create role moco-wait -n <ns> --verb=get --resource=deployments.apps
+#   kubectl create rolebinding moco-wait -n <ns> --role=moco-wait --serviceaccount=<ns>:<sa>
+# The worker must be able to reach api_server. The other k8s-*.yaml specs cover the
+# remaining k8s.* activities.
+#
+#   moco run k8s-wait.yaml -i '{"api_server": "https://127.0.0.1:32771", "replicas": 1}'
+
+header:
+  schema_version: 2.0.0
+  workflow_name: act-k8s-wait
+  tags: [act-demo, k8s, requires-k8s-cluster]
+
+input:
+  api_server: https://127.0.0.1:32771
+  token_secret_key: K8S_TOKEN
+  ca_cert_secret_key: K8S_CA
+  insecure_skip_tls_verify: false
+  namespace: default
+  # the Deployment k8s-apply.yaml creates by default
+  name: act-k8s-apply-demo
+  # ready pods to wait for; 0 skips that wait (a scaled-to-zero Deployment has no readyReplicas)
+  replicas: 1
+  # true: wait for the Deployment to be gone instead (after k8s-delete.yaml)
+  deleted: false
+
+output: '{{ report }}'
+
+main:
+  tasks:
+    - task_name: prepare
+      set:
+        - conn:
+            api_server: '{{ api_server }}'
+            token_secret_key: '{{ token_secret_key }}'
+            ca_cert_secret_key: '{{ ca_cert_secret_key }}'
+            insecure_skip_tls_verify: '{{ insecure_skip_tls_verify }}'
+            namespace: '{{ namespace }}'
+        - available: null
+        - ready_replicas: null
+        - gone: null
+
+    # condition form: Available=True, giving up early on ReplicaFailure
+    - task_name: wait-available
+      skip_if: '{{ deleted }}'
+      activity:
+        type: k8s.wait
+        input:
+          connection: '{{ conn }}'
+          api_version: apps/v1
+          kind: Deployment
+          name: '{{ name }}'
+          condition: Available
+          fail_on_conditions: [ReplicaFailure]
+        options:
+          retry_policy:
+            timeout_sec: 180
+      output:
+        set:
+          - available#: '{{ {"met": _["met"], "elapsed_sec": _["elapsed_sec"], "polls": _["poll_count"]} }}'
+
+    # jsonpath form: the value is compared as a string
+    - task_name: wait-ready
+      skip_if: '{{ deleted or replicas == 0 }}'
+      activity:
+        type: k8s.wait
+        input:
+          connection: '{{ conn }}'
+          api_version: apps/v1
+          kind: Deployment
+          name: '{{ name }}'
+          jsonpath: status.readyReplicas
+          value: '{{ str(replicas) }}'
+        options:
+          retry_policy:
+            timeout_sec: 180
+      output:
+        set:
+          - ready_replicas#: '{{ _["observed"] }}'
+
+    # deleted form: block until the object is really gone
+    - task_name: wait-deleted
+      skip_if: '{{ not deleted }}'
+      activity:
+        type: k8s.wait
+        input:
+          connection: '{{ conn }}'
+          api_version: apps/v1
+          kind: Deployment
+          name: '{{ name }}'
+          deleted: true
+        options:
+          retry_policy:
+            timeout_sec: 120
+      output:
+        set:
+          - gone#: '{{ _["met"] }}'
+
+    - task_name: build-report
+      set:
+        - report:
+            deployment: '{{ name }}'
+            namespace: '{{ namespace }}'
+            available: '{{ available }}'
+            ready_replicas: '{{ ready_replicas }}'
+            gone: '{{ gone }}'

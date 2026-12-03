@@ -1,0 +1,199 @@
+# All ten `s3.*` activities, on a scratch bucket the spec creates and deletes again.
+#
+#   s3.create_bucket  a bucket (exist_ok makes a re-run safe)
+#   s3.list_buckets   check it is there
+#   s3.put_object     a JSON object from text, with metadata; a second one from base64
+#   s3.head_object    describe an object, and probe a key that does not exist
+#   s3.list_objects   folder-style listing with a prefix and delimiter
+#   s3.get_object     read the JSON back as text
+#   s3.copy_object    server-side copy with replaced metadata
+#   s3.presign_url    a 15-minute download link
+#   s3.delete_object  every key the listing found, in one batch
+#   s3.delete_bucket  the now-empty bucket
+#
+# `connection` is built once by the first task and passed to every activity. The access key
+# lives in a stored secret ({"access_key_id": ..., "secret_access_key": ...}), never in the
+# spec. `endpoint_url` + `addressing_style: path` point it at MinIO; drop both for AWS S3.
+#
+# NEEDS: an S3 endpoint (MinIO from moco-dev-server, or AWS) and a secret holding its key
+# (default `S3_KEY`).
+#
+#   moco run s3.yaml --in-memory -i '{"endpoint_url": "http://localhost:9000"}'
+
+header:
+  schema_version: 2.0.0
+  workflow_name: act-s3
+  tags: [act-demo, s3]
+
+input:
+  bucket: act-s3-demo
+  secret_key: S3_KEY
+  endpoint_url: http://minio:9000
+  region: us-east-1
+
+output: '{{ report }}'
+
+main:
+  tasks:
+    # Built from input_data, so it is a task rather than `context:` (evaluated before input).
+    - task_name: connect
+      set:
+        - connection:
+            credentials_secret_key: '{{ secret_key }}'
+            region: '{{ region }}'
+            endpoint_url: '{{ endpoint_url }}'
+            addressing_style: path
+
+    - task_name: create-bucket
+      activity:
+        type: s3.create_bucket
+        input:
+          connection: '{{ connection }}'
+          bucket: '{{ bucket }}'
+          exist_ok: true
+
+    - task_name: list-buckets
+      activity:
+        type: s3.list_buckets
+        input:
+          connection: '{{ connection }}'
+      output:
+        set:
+          - bucket_listed#: '{{ bucket in [b["name"] for b in _["buckets"]] }}'
+
+    - task_name: put-json
+      activity:
+        type: s3.put_object
+        input:
+          connection: '{{ connection }}'
+          bucket: '{{ bucket }}'
+          key: reports/2026/summary.json
+          source_format: text
+          data: '{{ json.dumps({"total": 920, "best": "North"}) }}'
+          metadata:
+            source: moco
+      output:
+        set:
+          - put#: '{{ _ }}'
+
+    - task_name: put-binary
+      activity:
+        type: s3.put_object
+        input:
+          connection: '{{ connection }}'
+          bucket: '{{ bucket }}'
+          key: reports/raw.bin
+          data: AAECAw==
+
+    - task_name: head
+      activity:
+        type: s3.head_object
+        input:
+          connection: '{{ connection }}'
+          bucket: '{{ bucket }}'
+          key: reports/2026/summary.json
+      output:
+        set:
+          - head#: '{{ {"size": _["size_bytes"], "type": _["content_type"], "metadata": _["metadata"]} }}'
+
+    - task_name: head-missing
+      activity:
+        type: s3.head_object
+        input:
+          connection: '{{ connection }}'
+          bucket: '{{ bucket }}'
+          key: reports/nope.txt
+      output:
+        set:
+          - missing_exists#: '{{ _["exists"] }}'
+
+    - task_name: list-folders
+      activity:
+        type: s3.list_objects
+        input:
+          connection: '{{ connection }}'
+          bucket: '{{ bucket }}'
+          prefix: reports/
+          delimiter: /
+      output:
+        set:
+          - listing#: '{{ {"files": [o["key"] for o in _["objects"]], "folders": _["common_prefixes"]} }}'
+
+    - task_name: get-json
+      activity:
+        type: s3.get_object
+        input:
+          connection: '{{ connection }}'
+          bucket: '{{ bucket }}'
+          key: reports/2026/summary.json
+          output_format: text
+      output:
+        set:
+          - summary#: '{{ json.loads(_["data"]) }}'
+
+    - task_name: copy
+      activity:
+        type: s3.copy_object
+        input:
+          connection: '{{ connection }}'
+          source_bucket: '{{ bucket }}'
+          source_key: reports/2026/summary.json
+          bucket: '{{ bucket }}'
+          key: archive/summary.json
+          metadata_directive: REPLACE
+          metadata:
+            stage: archived
+
+    - task_name: presign
+      activity:
+        type: s3.presign_url
+        input:
+          connection: '{{ connection }}'
+          bucket: '{{ bucket }}'
+          key: archive/summary.json
+          expires_in_sec: 900
+      output:
+        set:
+          - link_method: '{{ _["method"] }}'
+
+    # Clean up: every key in the bucket, then the bucket itself.
+    - task_name: list-all
+      activity:
+        type: s3.list_objects
+        input:
+          connection: '{{ connection }}'
+          bucket: '{{ bucket }}'
+      output:
+        set:
+          - all_keys#: '{{ [o["key"] for o in _["objects"]] }}'
+
+    - task_name: delete-objects
+      activity:
+        type: s3.delete_object
+        input:
+          connection: '{{ connection }}'
+          bucket: '{{ bucket }}'
+          keys: '{{ all_keys }}'
+      output:
+        set:
+          - delete_errors: '{{ _["errors"] }}'
+
+    - task_name: delete-bucket
+      activity:
+        type: s3.delete_bucket
+        input:
+          connection: '{{ connection }}'
+          bucket: '{{ bucket }}'
+
+    - task_name: build-report
+      set:
+        - report:
+            bucket_listed: '{{ bucket_listed }}'
+            put_size: '{{ put["size_bytes"] }}'
+            head: '{{ head }}'
+            missing_exists: '{{ missing_exists }}'
+            listing: '{{ listing }}'
+            summary: '{{ summary }}'
+            deleted: '{{ sorted(all_keys) }}'
+            delete_errors: '{{ delete_errors }}'
+            link_method: '{{ link_method }}'

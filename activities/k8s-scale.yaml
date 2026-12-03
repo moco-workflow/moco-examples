@@ -1,0 +1,77 @@
+# k8s.scale: set replicas on a Deployment, StatefulSet or ReplicaSet through the
+# scale subresource. The output reports previous_replicas, so the delta (or a
+# no-op) is visible. Scaling only *requests* the change: follow it with k8s.wait
+# to block until the pods are ready.
+#
+# This spec scales the Deployment `name` to `replicas` and creates nothing.
+#
+# PRECONDITION - run first:
+#   moco run k8s-apply.yaml      # creates act-k8s-apply-demo with replicas: 0
+# AFTERWARDS:
+#   moco run k8s-wait.yaml       # blocks until the new pods are ready
+#   moco run k8s-delete.yaml     # removes the Deployment
+# Scaling moves ownership of spec.replicas away from k8s-apply's field manager, so a
+# later k8s-apply re-run that sets a different replica count is a conflict; scale back
+# to 0 first, or delete and re-apply.
+#
+# Every k8s.* call takes the same `connection` block: api_server plus credentials by
+# SECRET NAME (token_secret_key, or client cert/key secret keys), and the CA as
+# ca_cert (inline PEM, public) or ca_cert_secret_key. System namespaces
+# (kube-system, ...) are refused unless allow_system_namespaces: true.
+#
+# NEEDS: a reachable cluster and a service-account token with rights to scale Deployments
+# in `namespace`, stored as secrets:
+#   moco secret upload K8S_TOKEN "$(kubectl create token <sa> -n <ns>)"
+#   moco secret upload K8S_CA "$(kubectl config view --raw --minify --flatten \
+#       -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d)"
+#   kubectl create role moco-scale -n <ns> --verb=get,patch --resource=deployments.apps/scale
+#   kubectl create rolebinding moco-scale -n <ns> --role=moco-scale --serviceaccount=<ns>:<sa>
+# The worker must be able to reach api_server. The other k8s-*.yaml specs cover the
+# remaining k8s.* activities.
+#
+#   moco run k8s-scale.yaml                       # act-k8s-apply-demo -> 1 replica
+#   moco run k8s-scale.yaml -i '{"replicas": 0}'  # back to none
+
+header:
+  schema_version: 2.0.0
+  workflow_name: act-k8s-scale
+  tags: [act-demo, k8s, requires-k8s-cluster]
+
+input:
+  api_server: https://127.0.0.1:32771
+  token_secret_key: K8S_TOKEN
+  ca_cert_secret_key: K8S_CA
+  insecure_skip_tls_verify: false
+  namespace: default
+  # the Deployment k8s-apply.yaml creates by default
+  name: act-k8s-apply-demo
+  replicas: 1
+
+output: '{{ report }}'
+
+main:
+  tasks:
+    - task_name: prepare
+      set:
+        - conn:
+            api_server: '{{ api_server }}'
+            token_secret_key: '{{ token_secret_key }}'
+            ca_cert_secret_key: '{{ ca_cert_secret_key }}'
+            insecure_skip_tls_verify: '{{ insecure_skip_tls_verify }}'
+            namespace: '{{ namespace }}'
+
+    - task_name: scale
+      activity:
+        type: k8s.scale
+        input:
+          connection: '{{ conn }}'
+          kind: Deployment
+          name: '{{ name }}'
+          replicas: '{{ replicas }}'
+      output:
+        set:
+          - report#:
+              deployment: '{{ name }}'
+              namespace: '{{ namespace }}'
+              previous_replicas: '{{ _["previous_replicas"] }}'
+              replicas: '{{ _["replicas"] }}'

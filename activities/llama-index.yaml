@@ -8,6 +8,9 @@
 #   index_gdrive  Drive folders / files (same auth block as gdrive.*)
 #   query         response_mode: retrieve -> the top_k chunks;
 #                 synthesize -> an LLM answer written over them
+#   index_texts   raw texts upserted under your own ids (no files, no URLs)
+#   delete_docs   remove documents' chunks by id
+#   embed         return the vectors for texts; stores nothing
 #
 # Every call shares two blocks:
 #   vectordb_info    {connection_string_secret_key, table_name, schema_name}
@@ -19,6 +22,8 @@
 #
 # Always runs: shell.run writes three small markdown notes under
 # MOCO_RAG_FILE_DIR, index_files indexes them, and query answers from them.
+# Then index_texts upserts a raw-text memo, embed scores the question against
+# it directly, and delete_docs removes it again.
 # The network-bound indexers are opt-in via `extra_sources` (any of: docs,
 # web, site, github, gdrive) so the default run needs no internet. docs and
 # web honour MOCO_HTTP_PROXY; site, github and gdrive connect directly.
@@ -258,6 +263,46 @@ main:
         set:
           - answer#: '{{ (_.get("answer") or "").strip() }}'
 
+    # --- 4. raw texts: upsert by id, embed directly, delete by id --------------
+    # Re-indexing the same id replaces its chunks (replace: true is the default).
+    - task_name: index-memo
+      activity:
+        type: llama_index.index_texts
+        input:
+          texts:
+            - id: memo:local-tests
+              text: For local tests, use the in-memory runtime - no Temporal server needed.
+              metadata: {collection: memos}
+          vectordb_info: '{{ vectordb }}'
+          embed_model_info: '{{ embed }}'
+      output:
+        set:
+          - memo_chunks#: '{{ _["node_count"] }}'
+
+    # No database: the vectors come back to the workflow. Same embed_model_info
+    # as the index, so they live in the same space; normalize makes the dot
+    # product a cosine similarity.
+    - task_name: embed-question
+      activity:
+        type: llama_index.embed
+        input:
+          texts:
+            - '{{ question }}'
+            - For local tests, use the in-memory runtime - no Temporal server needed.
+          embed_model_info: '{{ embed }}'
+          normalize: true
+      output:
+        set:
+          - memo_similarity#: '{{ round(float(np.dot(_["embeddings"][0], _["embeddings"][1])), 3) }}'
+
+    - task_name: delete-memo
+      activity:
+        type: llama_index.delete_docs
+        input:
+          ids: [memo:local-tests]
+          vectordb_info: '{{ vectordb }}'
+          embed_model_info: '{{ embed }}'
+
     - task_name: build-report
       set:
         - report:
@@ -265,4 +310,6 @@ main:
             files_indexed: '{{ files_indexed }}'
             top_chunks: '{{ top_chunks }}'
             answer: '{{ answer }}'
+            memo_chunks: '{{ memo_chunks }}'
+            memo_similarity: '{{ memo_similarity }}'
             extra_sources: '{{ extra_sources }}'

@@ -5,9 +5,6 @@
 #   authz.get_resource_policy  one resource's privileges and their grants
 #   authz.check_privilege      evaluate an action against a policy you pass in
 #                              -> true / false (raise_on_deny: true to fail instead)
-#   authz.impersonate_user     returns a user_info for run_as_user_id. For
-#                              yourself it always works; for anyone else it
-#                              needs sys.workflow:impersonate_user.
 #
 # A policy is {resource, items: [{privilege, grants}]}. A grant is a tree of
 # "key:value" evidence terms joined by relation AND / OR; the action is granted
@@ -71,15 +68,15 @@ main:
           # (in-memory returns pydantic objects, Temporal returns dicts -- normalise)
           - system_resources#: '{{ [(r if isinstance(r, dict) else r.model_dump()).get("resource_id") for r in _] }}'
 
-    - task_name: get-workflow-policy
+    - task_name: get-activities-policy
       activity:
         type: authz.get_resource_policy
         input:
-          resource_id: sys.workflow
+          resource_id: activities
       output:
         set:
           - policy: '{{ _ if isinstance(_, dict) else _.model_dump() }}'
-          - workflow_actions#: '{{ [i["privilege"]["action"] for i in policy["items"]] }}'
+          - activities_actions#: '{{ [i["privilege"]["action"] for i in policy["items"]] }}'
 
     # --- evaluate our own policy ----------------------------------------------------
     - task_name: check-requested-band
@@ -107,21 +104,11 @@ main:
         set:
           - huge_granted#: '{{ _ }}'
 
-    # --- impersonation: yourself, which needs no privilege --------------------------
-    - task_name: impersonate-self
-      activity:
-        type: authz.impersonate_user
-        input:
-          run_as_user_id: '{{ user_id }}'
-      output:
-        as: self_user_info
-
     - task_name: build-report
       set:
         - report:
             system_resources: '{{ system_resources }}'
-            workflow_actions: '{{ workflow_actions }}'
+            activities_actions: '{{ activities_actions }}'
             amount_band: '{{ amount_band }}'
             approve_granted: '{{ granted }}'
             approve_huge_granted: '{{ huge_granted }}'
-            impersonated: '{{ self_user_info }}'

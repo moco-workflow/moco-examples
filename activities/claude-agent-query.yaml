@@ -22,7 +22,7 @@
 # it. Without elevated privilege only http.*, graphql.*, sql.*, llama_index.*
 # and google_drive.* activities may be bridged to an agent.
 #
-# NEEDS: the AGENT worker (moco-agent-worker) polling the `agent` task queue --
+# NEEDS: the AGENT worker (claude-agent-worker) polling the `claude_agent` task queue --
 # claude_agent.* is routed there, and the base worker / --in-memory runtime do
 # not host it; with no agent worker the run just waits. Plus an Anthropic key in
 # a secret (default MY_CLAUDE_APIKEY) and outbound HTTPS to the Anthropic API

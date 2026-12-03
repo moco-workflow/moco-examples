@@ -1,0 +1,100 @@
+# k8s.logs: read a bounded tail of pod logs, either from one pod (pod_name) or
+# from every pod matching a label_selector (capped by max_pods). label_selector
+# is how you reach pods whose names the cluster generates (Deployment, Job).
+#
+#   container       defaults to the pod's default container
+#   tail_lines      lines from the end (default 200); since_seconds also bounds it
+#   timestamps      prefix each line with an RFC3339 timestamp
+#   previous        the previous terminated container's log
+#   max_bytes       per-pod cap; the tail is kept when truncating
+#
+# There is no follow mode: wait for the workload, then read the tail. This spec reads
+# the logs of the Deployment `name`'s pods (selected by its `app=<name>` label) and
+# creates nothing.
+#
+# PRECONDITION - run first (k8s-apply creates the Deployment with no pods):
+#   moco run k8s-apply.yaml      # creates act-k8s-apply-demo with replicas: 0
+#   moco run k8s-scale.yaml      # asks for 1 replica
+#   moco run k8s-wait.yaml       # blocks until it is ready
+#
+# Every k8s.* call takes the same `connection` block: api_server plus credentials by
+# SECRET NAME (token_secret_key, or client cert/key secret keys), and the CA as
+# ca_cert (inline PEM, public) or ca_cert_secret_key. System namespaces
+# (kube-system, ...) are refused unless allow_system_namespaces: true.
+#
+# NEEDS: a reachable cluster and a service-account token with rights to list Pods and
+# read their logs in `namespace`, stored as secrets:
+#   moco secret upload K8S_TOKEN "$(kubectl create token <sa> -n <ns>)"
+#   moco secret upload K8S_CA "$(kubectl config view --raw --minify --flatten \
+#       -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d)"
+#   kubectl create role moco-logs -n <ns> --verb=get,list --resource=pods,pods/log
+#   kubectl create rolebinding moco-logs -n <ns> --role=moco-logs --serviceaccount=<ns>:<sa>
+# The worker must be able to reach api_server. The other k8s-*.yaml specs cover the
+# remaining k8s.* activities.
+#
+#   moco run k8s-logs.yaml -i '{"api_server": "https://127.0.0.1:32771", "name": "act-k8s-apply-demo"}'
+
+header:
+  schema_version: 2.0.0
+  workflow_name: act-k8s-logs
+  tags: [act-demo, k8s, requires-k8s-cluster]
+
+input:
+  api_server: https://127.0.0.1:32771
+  token_secret_key: K8S_TOKEN
+  ca_cert_secret_key: K8S_CA
+  insecure_skip_tls_verify: false
+  namespace: default
+  # the Deployment k8s-apply.yaml creates by default; its pods carry app=<name>
+  name: act-k8s-apply-demo
+
+output: '{{ report }}'
+
+main:
+  tasks:
+    - task_name: prepare
+      set:
+        - conn:
+            api_server: '{{ api_server }}'
+            token_secret_key: '{{ token_secret_key }}'
+            ca_cert_secret_key: '{{ ca_cert_secret_key }}'
+            insecure_skip_tls_verify: '{{ insecure_skip_tls_verify }}'
+            namespace: '{{ namespace }}'
+
+    # by label selector: every matching pod, up to max_pods
+    - task_name: logs-by-selector
+      activity:
+        type: k8s.logs
+        input:
+          connection: '{{ conn }}'
+          label_selector: 'app={{ name }}'
+          max_pods: 2
+          tail_lines: 20
+      output:
+        set:
+          - logs#: '{{ {p["pod_name"]: p["log"].strip() for p in _["pods"]} }}'
+          - pod_names: '{{ [p["pod_name"] for p in _["pods"]] }}'
+
+    # by pod name, naming the container, with timestamps
+    - task_name: logs-by-pod
+      activity:
+        type: k8s.logs
+        input:
+          connection: '{{ conn }}'
+          pod_name: '{{ pod_names[0] }}'
+          container: main
+          tail_lines: 5
+          timestamps: true
+      output:
+        set:
+          - first_pod_log#: '{{ _["pods"][0]["log"].strip().splitlines() }}'
+          - truncated: '{{ _["pods"][0]["truncated"] }}'
+
+    - task_name: build-report
+      set:
+        - report:
+            deployment: '{{ name }}'
+            namespace: '{{ namespace }}'
+            logs: '{{ logs }}'
+            first_pod_log: '{{ first_pod_log }}'
+            truncated: '{{ truncated }}'
