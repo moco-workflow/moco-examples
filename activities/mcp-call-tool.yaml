@@ -20,8 +20,9 @@
 # THE SERVER IS MOCO ITSELF: moco-server serves MCP at /mcp/, and its
 # execute_workflow tool runs a wfspec and returns its output as JSON text,
 # {"success": ..., "result": ...}. Run with debug_mode, it also reports every
-# debug event of that run (workflow_start, a data_log per `#`-suffixed
-# variable, workflow_end) as an MCP progress notification whose `message` is
+# stream event of that run (a workflow_progress with status workflow_start, a
+# debug_data per `#`-suffixed variable, then status workflow_end) as an MCP
+# progress notification whose `message` is
 # the event as JSON -- which is what the streaming half listens to. The child
 # specs below are passed inline as wfspec_info.content. Keep the trailing slash
 # on the endpoint: /mcp answers with a redirect.
@@ -37,7 +38,7 @@
 # mcp.call_tool decrypts it internally, so the plaintext never enters workflow
 # context. The stored key acts as you on every moco tool, hence the short
 # expiry; `moco secret delete MOCO_MCP_APIKEY` when done. Progress also needs
-# moco-server to have its debug event bus (MOCO_RMQ_CONNECTION_URL); without it
+# moco-server to have its stream event bus (MOCO_RMQ_CONNECTION_URL); without it
 # the call still returns, with no progress events.
 #
 #   moco run mcp-call-tool.yaml
@@ -54,7 +55,7 @@ context:
   final_result:
   timed_out: false
   # Child spec for the plain call: adds two numbers.
-  add_spec#literal: |
+  add_spec|literal: |
     header: {schema_version: 2.0.0, workflow_name: act-mcp-call-tool-add}
     input: {a: 0, b: 0}
     output: '{{ a + b }}'
@@ -63,8 +64,8 @@ context:
         - task_name: noop
           set:
             - done: true
-  # Child spec for the streaming call: counts to n, one data_log per step.
-  count_spec#literal: |
+  # Child spec for the streaming call: counts to n, one debug_data per step.
+  count_spec|literal: |
     header: {schema_version: 2.0.0, workflow_name: act-mcp-call-tool-count}
     input: {n: 3}
     output: '{{ "counted to " + str(n) }}'
@@ -193,7 +194,7 @@ main:
             is_terminal: true
 
         transitions:
-          # message is the child run's debug event as JSON
+          # message is the child run's stream event as JSON
           - from_state: listen
             trigger:
               event_type: mcp_progress

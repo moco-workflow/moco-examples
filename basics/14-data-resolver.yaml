@@ -20,9 +20,9 @@ header:
   tags: [build-my-workflow, basics, level-4-composition]
 
 context:
-  # Two interchangeable resolvers, held as YAML text. `#literal` keeps their {{ }}
+  # Two interchangeable resolvers, held as YAML text. `|literal` keeps their {{ }}
   # unevaluated here; they are evaluated when the chosen one runs as a child.
-  cache_resolver#literal: |
+  cache_resolver|literal: |
     header:
       schema_version: 2.0.0
       workflow_name: basics-data-resolver-fx-cache
@@ -31,7 +31,7 @@ context:
       source: cache
     main:
       set: []
-  catalog_resolver#literal: |
+  catalog_resolver|literal: |
     header:
       schema_version: 2.0.0
       workflow_name: basics-data-resolver-fx-catalog

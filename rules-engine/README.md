@@ -14,6 +14,7 @@ moco run 03-live-rules-engine.yaml
 | [02-loan-approval](02-loan-approval.yaml) | a larger rule set classifying an applicant, feeding a scoring `transform` |
 | [03-live-rules-engine](03-live-rules-engine.yaml) | `keep_alive: true`: a long-lived session fed `set_facts` events on `fact_source_topic`, ending on `terminate_facts` or `timeout_sec`; rule `actions` |
 | [04-send-facts](04-send-facts.yaml) | the producer side: push facts into a running session with `emit_event` |
+| [05-first-match-policy](05-first-match-policy.yaml) | a policy where the most restrictive rule wins: `priority`, `on_conflict: keep_first`, `strict` |
 
 ## Feeding the live engine yourself
 
@@ -34,5 +35,5 @@ moco status <id>
   `x is not None`.
 - `set_facts` values are stored as written. `{{ ... }}` there is **not** evaluated.
 - Rule `actions` run in the workflow's scope, not the facts'. Reference workflow variables
-  only. A NameError on a fact is swallowed into the worker log.
+  only. A NameError on a fact is swallowed into the worker log, unless `strict: true`.
 - Derived facts are never retracted, and a live session returns only the derived facts.

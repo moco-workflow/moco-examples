@@ -43,7 +43,7 @@ header:
   tags: [act-demo, builtin, deploy, rbac]
 
 context:
-  exercise_wfspec#literal: |
+  exercise_wfspec|literal: |
     header:
       schema_version: 2.0.0
       workflow_name: act-builtin-deploy-rbac-exercise

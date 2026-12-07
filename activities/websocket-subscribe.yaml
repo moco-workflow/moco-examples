@@ -38,7 +38,7 @@ context:
   received: {}
   timed_out: false
   # Serves ONE client and exits (or gives up after 60s).
-  server_script#literal: |
+  server_script|literal: |
     python - <<'PY'
     import asyncio, json, os
     from websockets.asyncio.server import serve
@@ -59,7 +59,7 @@ context:
     asyncio.run(main())
     PY
   # Polls until the server's port accepts connections (fails after ~30s).
-  wait_script#literal: |
+  wait_script|literal: |
     python - <<'PY'
     import os, socket, sys, time
     port = int(os.environ["PORT"])

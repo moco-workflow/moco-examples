@@ -1,7 +1,7 @@
 # The `builtin.event.*` activities: publish observability events by hand.
 #
-#   builtin.event.emit_debug_event   push a DebugEvent onto this run's debug
-#                                    feed (RabbitMQ, topic "<trace_id>:debug") --
+#   builtin.event.emit_stream_event  push a StreamEvent onto this run's event
+#                                    feed (RabbitMQ, topic "<trace_id>:events") --
 #                                    the same feed the trailing-`#` traces and
 #                                    the UI trace viewer read.
 #   builtin.event.emit_metric_event  push a MetricEvent to Kafka
@@ -16,8 +16,8 @@
 # These are NOT the workflow event bus. To signal another workflow use the
 # `emit_event` statement; to wait for one, `wait_for`.
 #
-# NEEDS: nothing to succeed. To actually see the events: RabbitMQ debug bus
-# (debug event) and MOCO_METRICS_TOPIC + a Kafka broker (metric event).
+# NEEDS: nothing to succeed. To actually see the events: RabbitMQ stream bus
+# (stream event) and MOCO_METRICS_TOPIC + a Kafka broker (metric event).
 #
 #   moco run builtin-event.yaml
 
@@ -40,16 +40,16 @@ main:
 
     - task_name: emit-debug
       activity:
-        type: builtin.event.emit_debug_event
+        type: builtin.event.emit_stream_event
         input:
-          event_type: data_log
+          event_type: debug_data
           workflow_id: '{{ workflow_id }}'
-          # data_log events are rendered by the CLI as "[var_name] value",
+          # debug_data events are rendered by the CLI as "[key] value",
           # exactly like a trailing-# trace
           event_data:
-            var_name: hand_written_debug_event
+            key: hand_written_stream_event
             value:
-              message: emitted by builtin.event.emit_debug_event
+              message: emitted by builtin.event.emit_stream_event
               metric_name: '{{ metric_name }}'
       output:
         as: debug_result

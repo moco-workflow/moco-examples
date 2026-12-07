@@ -1,0 +1,91 @@
+# A first-match policy: may this caller run this tool, and with what permission?
+#
+# Rules normally should not care about order. A policy does: several rules can
+# match the same request, and the most restrictive one must win -- a deny beats
+# an approval, which beats an allow. Three settings express that:
+#
+#   priority: 30            higher is evaluated first within a cycle (default 0;
+#                           ties go in the order the rules are written)
+#   on_conflict: keep_first a rule asserting a fact another rule already derived
+#                           is ignored -- with priority, "first match wins".
+#                           `error` would forbid the overlap; the default
+#                           `overwrite` lets the later rule win
+#   strict: true            fail closed: a misspelled fact, a condition that
+#                           raises with its facts present, a non-bool result or a
+#                           failing action fails the task instead of silently not
+#                           firing -- what you want when the rules guard access
+#
+# The default rule has the lowest priority, so it only decides when nothing more
+# specific matched.
+
+header:
+  schema_version: 2.0.0
+  workflow_name: re-first-match-policy
+  tags: [build-my-workflow, rules-engine]
+
+input:
+  role: member              # guest | member | admin
+  side_effects: write       # none | read | write | external
+  tool: http.request
+
+output: '{{ verdict }}'
+
+main:
+  tasks:
+    - task_name: tool-policy
+      rules_engine:
+        input:
+          facts:
+            role: '{{ role }}'
+            side_effects: '{{ side_effects }}'
+            tool: '{{ tool }}'
+          on_conflict: keep_first
+          strict: true
+          terminate_facts: [permission]
+        rules:
+          - id: deny_listed_tools
+            priority: 30
+            if:
+              with_facts: [tool]
+              expression: "{{ tool in ['shell.exec', 'k8s.delete'] }}"
+            then:
+              set_facts:
+                - permission: deny
+                - reason: tool is on the deny list
+
+          - id: guests_never_cause_side_effects
+            priority: 20
+            if:
+              with_facts: [role, side_effects]
+              expression: "{{ role == 'guest' and side_effects != 'none' }}"
+            then:
+              set_facts:
+                - permission: deny
+                - reason: guests may only use side-effect-free tools
+
+          - id: external_effects_need_approval
+            priority: 10
+            if:
+              with_facts: [role, side_effects]
+              expression: "{{ role != 'admin' and side_effects in ['write', 'external'] }}"
+            then:
+              set_facts:
+                - permission: approve
+                - reason: writes and external calls need a human approval
+
+          - id: default_allow
+            if:
+              with_facts: [role]
+              expression: '{{ role is not None }}'
+            then:
+              set_facts:
+                - permission: auto
+                - reason: no restriction applies
+      output:
+        as: decided
+
+    - task_name: verdict
+      set:
+        - verdict:
+            permission: "{{ decided.get('permission', 'deny') }}"
+            reason: "{{ decided.get('reason', 'no rule matched') }}"

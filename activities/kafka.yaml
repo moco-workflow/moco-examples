@@ -35,7 +35,7 @@ header:
 context:
   received: {}  # key -> message; a dict so a redelivery is not double-counted
   timed_out: false
-  publisher_wfspec#literal: |
+  publisher_wfspec|literal: |
     header:
       schema_version: 2.0.0
       workflow_name: act-kafka-publisher

@@ -6,16 +6,16 @@
 # is literal, so a value can interleave both: 'Hi {{name}}, {{n}} items'.
 # A value that is exactly one {{ }} keeps its type (list, dict, number...).
 #
-# Variable name modifiers -- syntax: [_]name[@][#modifier...][#]
+# Variable name modifiers -- syntax: [_]name[@][|modifier...][#[topic]]
 #
 #   _name             task-local: the rest of this task's set / output only
 #   name@             store in the nearest container scope, not the context
-#   name#             log the value to the moco CLI (debug trace)
-#   name#literal      do NOT evaluate; keep the braces as text
-#   name#jinja        render as a Jinja2 template instead of a Python expression
-#   name#python_glom  evaluate as a glom path over __context__
-#                     (needs MOCO_ENABLE_GLOM=true on the worker; off by default)
-#   name#python       force Python evaluation (repeatable: #python#python)
+#   name#             stream the value to the moco CLI (event type debug_data)
+#   name#topic        stream it with event type `topic`; name#{{ expr }} picks
+#                     the topic at run time; every stream is always published
+#   name|literal      do NOT evaluate; keep the braces as text
+#   name|jinja        render as a Jinja2 template instead of a Python expression
+#   name|python       force Python evaluation (repeatable: |python|python)
 #
 # Names every expression can read:
 #   __context__       the merged view of all visible variables
@@ -79,21 +79,16 @@ main:
     # --- modifiers ----------------------------------------------------------
     - task_name: modifiers
       set:
-        # #literal keeps the braces as text -- useful for templates that are
+        # |literal keeps the braces as text -- useful for templates that are
         # meant to be rendered later, or for documentation strings.
-        - template#literal: 'Hello {{ name }}'
+        - template|literal: 'Hello {{ name }}'
 
-        # #jinja renders with Jinja2, which has statements (if/for) and
+        # |jinja renders with Jinja2, which has statements (if/for) and
         # filters -- things a single Python expression cannot express.
-        - roster#jinja: |
+        - roster|jinja: |
             {% for p in people | sort(attribute='name') %}
             - {{ p.name | upper }} ({{ p.dept }})
             {% endfor %}
-
-        # #python_glom addresses nested data by path. The value is inlined
-        # into glom(__context__, <value>), so the path must be a quoted string --
-        # a bare people.0.dept is not valid Python and fails to parse.
-        - first_dept#python_glom: '"people.0.dept"'
 
         # A task-local variable: computed once, used below, then discarded.
         - _avg: '{{ sum(prices) / len(prices) }}'
@@ -120,5 +115,4 @@ main:
             by_dept: '{{ by_dept }}'
             stats: '{{ stats }}'
             template_kept_literal: '{{ template }}'
-            first_dept: '{{ first_dept }}'
             roster: '{{ roster.strip() }}'

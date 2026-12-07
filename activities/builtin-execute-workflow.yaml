@@ -24,7 +24,7 @@ header:
   tags: [act-demo, builtin]
 
 context:
-  summing_child#literal: |
+  summing_child|literal: |
     header:
       schema_version: 2.0.0
       workflow_name: act-execute-workflow-child
@@ -36,7 +36,7 @@ context:
         - result:
             count: '{{ len(numbers) }}'
             total: '{{ sum(numbers) }}'
-  failing_child#literal: |
+  failing_child|literal: |
     header:
       schema_version: 2.0.0
       workflow_name: act-execute-workflow-failing-child

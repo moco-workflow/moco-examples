@@ -34,7 +34,7 @@ header:
   tags: [act-demo, llm-eval, requires-langfuse]
 
 context:
-  task_wfspec#literal: |
+  task_wfspec|literal: |
     header:
       schema_version: 2.0.0
       workflow_name: act-langfuse-task
@@ -44,7 +44,7 @@ context:
     main:
       set:
         - result: '{{ text.upper() }}'
-  evaluator_wfspec#literal: |
+  evaluator_wfspec|literal: |
     header:
       schema_version: 2.0.0
       workflow_name: act-langfuse-exact-match

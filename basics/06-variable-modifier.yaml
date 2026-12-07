@@ -4,9 +4,9 @@
 #   name#          stream the value to the moco CLI when it is evaluated
 #   name@          store in the nearest container scope: here, one loop iteration
 #   _name          task-local: gone when the task ends
-#   name#jinja     render the value as a Jinja2 template
+#   name|jinja     render the value as a Jinja2 template
 #
-# Modifiers combine in this order: [_]name[@][#type...][#], e.g. `greeting_html@#jinja#`.
+# Modifiers combine in this order: [_]name[@][|type...][#[topic]], e.g. `greeting_html@|jinja#`.
 
 header:
   schema_version: 2.0.0
@@ -55,9 +55,9 @@ main:
                 - _end_time: '{{ now() }}'
                 - greeting@#: Hello {{ user["name"] }}! The current time is {{ _end_time }}, the start time is {{ start_time }}
 
-                # `#jinja` renders a template with if/for, which one Python
+                # `|jinja` renders a template with if/for, which one Python
                 # expression cannot express. Visible variables are its context.
-                - greeting_html@#jinja#: |
+                - greeting_html@|jinja#: |
                     <h1>Hello, {{ user["name"] }}!</h1>
 
                     {% if user["is_premium"] %}

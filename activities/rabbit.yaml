@@ -34,7 +34,7 @@ context:
   received: {}  # seq -> payload; a dict so a duplicate delivery is harmless
   timed_out: false
   # one rabbit.publish per message; the last one has event_type "last"
-  publisher_wfspec#literal: |
+  publisher_wfspec|literal: |
     header:
       schema_version: 2.0.0
       workflow_name: act-rabbit-publisher

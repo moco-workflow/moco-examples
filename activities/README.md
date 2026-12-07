@@ -34,7 +34,7 @@ evaluated, and the specs use this throughout.
 | [`builtin-state`](builtin-state.yaml) | all 9 `builtin.state.*` (set/get/get_with_ts/list/list_namespaces/update_topic/del/delete_by_topic/delete_namespace) | state store |
 | [`builtin-secret`](builtin-secret.yaml) | `builtin.secret.list`, `get`; `upload` → `delete` only if you pass a pre-encrypted blob | an existing secret (default `MY_LLM_TOKEN`) |
 | [`builtin-execute-workflow`](builtin-execute-workflow.yaml) | `builtin.execute_workflow` (inline content, chosen at runtime, `catch_exception`) | — |
-| [`builtin-event`](builtin-event.yaml) | `builtin.event.emit_debug_event`, `emit_metric_event` | — (metrics need `MOCO_METRICS_TOPIC` + Kafka to be seen) |
+| [`builtin-event`](builtin-event.yaml) | `builtin.event.emit_stream_event`, `emit_metric_event` | — (metrics need `MOCO_METRICS_TOPIC` + Kafka to be seen) |
 | [`builtin-deploy`](builtin-deploy.yaml) | read-only tour: namespace, wfspec, package, stage, deployment, query, group, user, auth, audit; `apikey` create→get→lookup→revoke→delete on a scratch key | deployment DB |
 | [`builtin-deploy-lifecycle`](builtin-deploy-lifecycle.yaml) | the write side, on scratch data it creates and deletes: namespace/wfspec set+delete, package set/create_with_files/get/get_files/delete, package.file set/get/delete, deployment set/get/activate/deactivate, deploy_package/undeploy_package, target add/list/remove, the `query.*` resolvers, group and user admin | deployment DB |
 | [`builtin-deploy-rbac`](builtin-deploy-rbac.yaml) | all `auth.*` writes on scratch data: resource, privilege, role, role privilege and role member; `check_user_privilege` before, during and after a grant made through a group | deployment DB |
@@ -59,7 +59,7 @@ evaluated, and the specs use this throughout.
 | [`rabbit`](rabbit.yaml) | `rabbit.publish`, `rabbit.receive` | RabbitMQ (`MOCO_RMQ_CONNECTION_URL`) |
 | [`websocket-subscribe`](websocket-subscribe.yaml) | `websocket.subscribe` (+ a local server started via `shell.run`) | — (or network to your own feed) |
 | [`graphql-subscribe`](graphql-subscribe.yaml) | `graphql.subscribe` (+ a local graphql-transport-ws server) | — (or network to your own server) |
-| [`mcp-call-tool`](mcp-call-tool.yaml) | `mcp.call_tool` against the local moco's own MCP endpoint (`execute_workflow`), both blocking and streaming its debug events as progress | moco API key secret (`MOCO_MCP_APIKEY`); RabbitMQ on moco-server for progress |
+| [`mcp-call-tool`](mcp-call-tool.yaml) | `mcp.call_tool` against the local moco's own MCP endpoint (`execute_workflow`), both blocking and streaming its stream events as progress | moco API key secret (`MOCO_MCP_APIKEY`); RabbitMQ on moco-server for progress |
 | [`mcp-list-tools`](mcp-list-tools.yaml) | `mcp.list_tools` against the local moco's own MCP endpoint: discovery, `include` filter and a hash-based drift check | moco API key secret (`MOCO_MCP_APIKEY`) |
 | [`openai-chat`](openai-chat.yaml) | `openai.chat.completions` (plain, JSON mode, tool calling) | LLM token (`MY_LLM_TOKEN`) |
 | [`typesafe-system-one`](typesafe-system-one.yaml) | `typesafe.system_one` (noul / choice / score) | TypeSafe or local Laya endpoint |
